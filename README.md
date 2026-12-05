@@ -26,3 +26,5 @@ more information.
 ## LLM Disclosure
 -	An LLM was employed for code review, and spot-checks for logic bugs
     in multithreaded code.
+
+-   An LLM was used to generate `llms-full.txt`.
