@@ -1,0 +1,137 @@
+# RingBuffer.struct.cpp — LLM usage guide
+
+> Header-only C++14 fixed-capacity circular buffers by Joseph Juma. Version 1.0.0. MIT license.
+
+Repository: https://github.com/joejuma/RingBuffer.struct.cpp
+Source of truth: https://raw.githubusercontent.com/joejuma/RingBuffer.struct.cpp/main/RingBuffer_struct.h
+License: https://raw.githubusercontent.com/joejuma/RingBuffer.struct.cpp/main/LICENSE.md
+
+This guide describes the v1.0.0 implementation on main. If the header changes, prefer the header over this guide.
+
+## Integration and type selection
+
+Copy RingBuffer_struct.h into your project and include it with `#include "RingBuffer_struct.h"`. No separate library binary is needed. Use C++14 or later and the standard library. For GCC/Clang on platforms that require it, build threaded programs with `-pthread`.
+
+All three templates are in the global namespace:
+
+- `RingBuffer<T>`: abstract polymorphic interface with virtual destructor; cannot be instantiated directly.
+- `SingleThreadRingBuffer<T>`: unsynchronized owning container.
+- `ThreadSafeRingBuffer<T>`: wrapper around the single-thread container using a public std::mutex for most operations; indexing itself is NOT synchronized.
+
+Capacity is a runtime uint32_t, not a template argument. Storage is a heap array of T objects. The container does not grow automatically. Use a default-constructible, destructible and appropriately assignable T; copying and const indexing additionally require suitable copy operations. Prefer nonthrowing value operations where practical. Scalar slots not yet assigned may be uninitialized.
+
+## Quick start
+
+```cpp
+#include "RingBuffer_struct.h"
+#include <cassert>
+
+int main() {
+    SingleThreadRingBuffer<int> b(3);
+    assert(b.isAllocated());
+    b.pushBack(10);
+    b.pushBack(20);
+    b.pushBack(30);
+    b.pushBack(40); // replaces the front value
+    assert(b.size() == 3);
+    assert(b[0] == 20 && b[2] == 40);
+    b.popFront();
+    b.pushFront(15);
+    assert(b[0] == 15 && b[1] == 30 && b[2] == 40);
+}
+```
+
+## Common interface
+
+The following signatures apply to both concrete types (parameter names omitted; some single-thread methods are noexcept):
+
+```cpp
+size_t size() const;
+size_t capacity() const;
+T& operator[](uint32_t);
+T operator[](uint32_t) const;
+bool isAllocated() const;
+bool isEmpty() const;
+bool isFull() const;
+void pushFront(const T&);
+void pushFront(T&&);
+void pushBack(const T&);
+void pushBack(T&&);
+void popFront();
+void popBack();
+void clear();
+void clearFull();
+```
+
+Both concrete types also provide default construction, construction from uint32_t capacity, copy/move construction and assignment, and the following methods (B denotes the particular concrete type):
+
+```cpp
+int8_t allocateMemory(uint32_t allocationSize);
+int8_t freeMemory();
+B& copy(const B&);
+B& move(B&&);
+```
+
+Memory management and copy/move helpers are not part of the abstract interface.
+
+## Allocation and lifetime
+
+Default construction or construction with zero capacity leaves an unallocated buffer. Positive-capacity construction attempts allocation; check isAllocated() because allocation failure can leave the object unallocated without throwing. allocateMemory returns 0 on success, -1 for zero capacity or already allocated, and -2 on caught std::bad_alloc. freeMemory returns 0 on success or -1 if unallocated. It destroys the array and resets all metadata. Other element exceptions may propagate. Destruction releases owned storage.
+
+```cpp
+SingleThreadRingBuffer<int> b;
+if (b.allocateMemory(128) == 0) {
+    b.pushBack(42);
+    b.freeMemory();
+}
+```
+
+Copying duplicates logical elements into separate storage; moving transfers storage and resets the source to its unallocated state. Do not assume allocation failure is reported by copy or assignment. Single-thread copy assignment discards prior storage before attempting a copy; threaded copy assignment uses a temporary and preserves the destination if allocation fails. The implementation specifically catches std::bad_alloc in copy construction; other throwing element operations warrant caution (including possible leaks during failed single-thread copy construction).
+
+## Ordering, indexing and mutation
+
+Logical index zero is the front (physical tail); size()-1 is the back (physical head). Internally indices wrap modulo capacity. Only access logical indices in [0, size()). Indexing neither checks allocation nor logical bounds. Never index empty or unallocated storage. Nonconst indexing yields a mutable reference, const indexing yields a copy. A reference may subsequently refer to an overwritten or logically removed value, or dangle after storage is freed or replaced.
+
+pushBack appends, dropping the front if already full. pushFront prepends, dropping the back if full. Both silently do nothing without allocated storage. Pops return void, do nothing if empty or unallocated, and otherwise assign T() to the removed slot before reducing length. To retrieve a value before popping, read it first under appropriate synchronization. isFull compares length to capacity, so an unallocated buffer is both empty and full. Check isAllocated separately.
+
+clear resets logical length and only assigns a default value to the old front slot; it does not release storage or necessarily release other resources held by elements. clearFull assigns T() to every allocated slot and resets logical length, preserving capacity. Use clearFull for releasing references held in inactive slots, or freeMemory to destroy storage. clearFull is O(capacity); it is not a secure memory erasure operation. Indexing, endpoint operations and clear perform a constant number of element operations (element operations and locking may themselves be costly). No container reallocation occurs during pushes.
+
+## Concurrency: important limitations
+
+ThreadSafeRingBuffer uses ringBufferMutex for size, capacity, allocation, validation, pushes, pops and clearing. Copy/move operations lock the source or both objects as appropriate. Neither operator[] overload locks, including the const overload. A size/empty check followed by an access or pop is not automatically atomic. Do not access the public underlying buffer concurrently without synchronization. Do not destroy a buffer while other threads can use it.
+
+For compound operations, lock the public mutex and use the underlying single-thread buffer directly while holding it. Do not call wrapper methods that take the same nonrecursive mutex while holding it. Do not let references escape the lock. Example:
+
+```cpp
+#include "RingBuffer_struct.h"
+#include <mutex>
+
+bool tryPopFront(ThreadSafeRingBuffer<int>& b, int& out) {
+    std::lock_guard<std::mutex> lock(b.ringBufferMutex);
+    if (b.buffer.isEmpty()) return false;
+    out = b.buffer[0];
+    b.buffer.popFront();
+    return true;
+}
+```
+
+This is an application-level helper, not a library method. Mutex protection is not lock-free, wait-free, or a blocking queue with notifications. Avoid reentrant element operations that attempt to lock the same mutex.
+
+## Public implementation members and helpers
+
+SingleThreadRingBuffer exposes `T* elements`, and uint32_t `head`, `tail`, `allocated`, `length`. ThreadSafeRingBuffer exposes `SingleThreadRingBuffer<T> buffer` and `mutable std::mutex ringBufferMutex`. Treat these as implementation state; do not directly alter pointers, counters or indices. The concurrency example deliberately uses the underlying buffer's methods while holding the wrapper mutex.
+
+RingBuffer<T> provides static helpers:
+
+```cpp
+static constexpr uint32_t calculateOffsetIndex(uint32_t value, uint32_t offset, uint32_t size) noexcept;
+static constexpr uint32_t incrementPointerIndex(uint32_t value, uint32_t size) noexcept;
+static constexpr uint32_t decrementPointerIndex(uint32_t value, uint32_t size) noexcept;
+static T defaultValue();
+```
+
+Use nonzero size and valid indices for these helpers. defaultValue returns T(); the uint32_t specialization returns zero. The header also defines guarded pointer utility macros; normal clients do not need them.
+
+## Avoid hallucinated APIs
+
+There are no built-in front(), back(), at(), begin(), end(), reserve(), resize(), push(), pop(), push_back(), pop_front(), tryPop(), or emplace methods in v1.0.0. No iterator interface, namespace, package manager integration, or separate compiled implementation is documented. Use the actual camelCase names and explicit index loops. Do not present overwrite behavior as rejection or blocking on full capacity. Do not claim all ThreadSafeRingBuffer access is synchronized.
