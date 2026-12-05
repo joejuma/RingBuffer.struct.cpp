@@ -7,18 +7,16 @@
 	v1.0.0
 
 	## About
-	A single-header library implementing a `RingBuffer` template interface,
-	a single-thread safe `SingleThreadRingBuffer<T>` derived teplate, and
-	another multithreading safe `ThreadSafeRingBuffer<T>` template class.
-
-	This library was specifically approached from the purpose of improving
-	a logging implementation.
+	A single-header C++14 library implementing a collection of ring-buffer
+	structures. These are statically-sized heap-allocated containers which
+	allow for quick pushes, and loop-around when filled, allowing continued
+	rewrites without overflow or reallocation.
 
 	## License - MIT
 	Copyright 2026 Joseph Juma
 
 	Permission is hereby granted, free of charge, to any person obtaining a copy of
-	this software and associated documentation files (the “Software”), to deal in
+	this software and associated documentation files (the ï¿½Softwareï¿½), to deal in
 	the Software without restriction, including without limitation the rights to
 	use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
 	of the Software, and to permit persons to whom the Software is furnished to do
@@ -27,7 +25,7 @@
 	The above copyright notice and this permission notice shall be included in all
 	copies or substantial portions of the Software.
 
-	THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+	THE SOFTWARE IS PROVIDED ï¿½AS ISï¿½, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
@@ -36,9 +34,8 @@
 	SOFTWARE.
 
 	## LLM Disclosure
-
-	-	An LLM was employed for code review, and spot-checking specifically
-		for multithreading related bugs.
+	-	An LLM was employed for code review, and spot-checks for logic bugs
+    in multithreaded code.
 */
 #ifndef RING_BUFFER_STRUCT__H
 #define RING_BUFFER_STRUCT__H
